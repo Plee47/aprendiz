@@ -19,8 +19,9 @@ from functools import cache
 
 from ..jogo.perfeito import todas_as_posicoes, valores_dos_lances
 from ..jogo.simetria import ver
-from ..jogo.tabuleiro import Jogador, Tabuleiro, livres
+from ..jogo.tabuleiro import Jogador, Tabuleiro, jogar, livres, outro, resultado
 from .conceitos import CONCEITOS, Tracos, tracos
+from .perfil import Perfil, prever
 
 GAMA = 0.9
 """Desconto por lance: o último lance de cada jogador leva o crédito inteiro."""
@@ -94,12 +95,24 @@ def valor_do_lance(m: Memoria, t: Tabuleiro, vez: Jogador, casa: int) -> ValorDo
     )
 
 
+@dataclass(frozen=True)
+class Leitura:
+    """O que a IA espera que você responda e quanto a posição vale para ela depois disso."""
+
+    resposta: int
+    confianca: float
+    vezes: int
+    depois: float
+    peso: float
+
+
 @dataclass
 class Opcao:
     casa: int
     base: ValorDoLance
     nota: float
-    """O valor usado para escolher."""
+    """O valor usado para escolher: o do lance, ajustado pela leitura de você."""
+    leitura: Leitura | None = None
     prob: float = 0.0
 
 
@@ -110,15 +123,48 @@ def softmax(notas: Sequence[float], tau: float) -> list[float]:
     return [p / soma for p in pesos]
 
 
-def avaliar(m: Memoria, t: Tabuleiro, vez: Jogador) -> list[Opcao]:
-    """Avalia cada lance possível e a chance de a IA escolher cada um."""
+def _melhor_valor(m: Memoria, t: Tabuleiro, vez: Jogador) -> float:
+    casas = livres(t)
+    return max(valor_do_lance(m, t, vez, c).total for c in casas) if casas else 0.0
+
+
+def _ler(m: Memoria, perfil: Perfil, depois_do_lance: Tabuleiro, vez: Jogador) -> Leitura | None:
+    """Olha um lance à frente, contando com o hábito do rival nesta posição."""
+    rival = outro(vez)
+    p = prever(perfil, depois_do_lance, rival)
+    if p is None:
+        return None
+    t2 = jogar(depois_do_lance, p.casa, rival)
+    r = resultado(t2)
+    if r is None:
+        depois = _melhor_valor(m, t2, vez)
+    elif r == 0:
+        depois = VALOR_EMPATE
+    else:
+        depois = 1.0 if r == vez else -1.0
+    # Confia mais no hábito quanto mais firme e mais visto ele for, até metade do peso.
+    peso = 0.5 * p.confianca * min(1.0, p.vezes / 3)
+    return Leitura(p.casa, p.confianca, p.vezes, depois, peso)
+
+
+def avaliar(m: Memoria, t: Tabuleiro, vez: Jogador, perfil: Perfil | None = None) -> list[Opcao]:
+    """Avalia cada lance possível e a chance de a IA escolher cada um.
+
+    Com um perfil do rival, olha um lance à frente usando os hábitos dele.
+    """
     opcoes = []
     for casa in livres(t):
         base = valor_do_lance(m, t, vez, casa)
-        opcoes.append(Opcao(casa, base, base.total))
-    for o, p in zip(
-        opcoes, softmax([o.nota for o in opcoes], temperatura(m.partidas)), strict=True
-    ):
+        nota = base.total
+        leitura = None
+        depois_do_lance = jogar(t, casa, vez)
+        if perfil is not None and resultado(depois_do_lance) is None:
+            leitura = _ler(m, perfil, depois_do_lance, vez)
+            if leitura:
+                nota = base.total + leitura.peso * (leitura.depois - base.total)
+        opcoes.append(Opcao(casa, base, nota, leitura))
+    probs = softmax([o.nota for o in opcoes], temperatura(m.partidas))
+    for o, p in zip(opcoes, probs, strict=True):
         o.prob = p
     return opcoes
 
@@ -137,9 +183,10 @@ def escolher(
     m: Memoria,
     t: Tabuleiro,
     vez: Jogador,
+    perfil: Perfil | None = None,
     aleatorio: Callable[[], float] = random.random,
 ) -> Decisao:
-    opcoes = avaliar(m, t, vez)
+    opcoes = avaliar(m, t, vez, perfil)
     sorteio = aleatorio()
     for o in opcoes:
         sorteio -= o.prob

@@ -12,6 +12,7 @@ import random
 import sys
 
 from aprendiz.ia.cerebro import RITMO, Memoria, Ritmo, precisao
+from aprendiz.ia.perfil import Perfil
 from aprendiz.simulacao import humano, partida
 
 BLOCOS = (5, 10, 15, 20, 30, 40, 60)
@@ -24,10 +25,11 @@ def curva(ritmo: Ritmo, sementes: int) -> list[tuple[int, float, float]]:
     for s in range(sementes):
         rng = random.Random(s + 1)
         m = Memoria()
+        perfil = Perfil()
         n = 0
         for b, ate in enumerate(BLOCOS):
             while n < ate:
-                if partida(m, humano, n % 2 == 1, rng, ritmo) == "perdeu":
+                if partida(m, humano, n % 2 == 1, rng, ritmo, perfil) == "perdeu":
                     perdas[b] += 1
                 jogos[b] += 1
                 n += 1
