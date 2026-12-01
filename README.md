@@ -10,6 +10,8 @@ Em construção. Já existe:
 - **Precisão:** nas posições em que dá para errar, a chance de ela jogar um lance perfeito.
 - **Perfil e explicações:** ela estuda seus hábitos e explica cada lance com o que calculou.
 - **A página do jogo**, com a interface também em Python, rodando no navegador com Pyodide.
+- **Progresso:** níveis da IA, faíscas por vitória, a Oficina (dica, desfazer, amnésia, espelho e
+  lente) e a curva de evolução. Tudo salvo no navegador.
 
 ```bash
 python -m venv .venv
