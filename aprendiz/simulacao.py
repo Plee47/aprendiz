@@ -5,6 +5,7 @@ from collections.abc import Callable
 from typing import Literal
 
 from .ia.cerebro import RITMO, Lance, Memoria, Ritmo, aprender, escolher
+from .ia.perfil import Perfil, registrar
 from .jogo.tabuleiro import (
     VAZIO,
     Jogador,
@@ -48,9 +49,11 @@ def partida(
     ia_comeca: bool,
     rng: random.Random,
     ritmo: Ritmo = RITMO,
+    perfil: Perfil | None = None,
 ) -> Desfecho:
     """Uma partida da IA contra uma estratégia, já com o aprendizado no fim.
 
+    Com um perfil, a IA anota os lances do rival e usa os hábitos dele.
     Devolve o resultado do ponto de vista da IA.
     """
     ia: Jogador = 2
@@ -59,7 +62,12 @@ def partida(
     lances: list[Lance] = []
     fim = None
     while fim is None:
-        casa = escolher(m, t, vez, rng.random).casa if vez == ia else rival(t, vez, rng)
+        if vez == ia:
+            casa = escolher(m, t, vez, perfil, rng.random).casa
+        else:
+            casa = rival(t, vez, rng)
+            if perfil is not None:
+                registrar(perfil, t, vez, casa)
         lances.append(Lance(t, vez, casa))
         t = jogar(t, casa, vez)
         fim = resultado(t)
