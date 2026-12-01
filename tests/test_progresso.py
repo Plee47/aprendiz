@@ -60,3 +60,11 @@ def test_salva_e_le_o_jogo_inteiro():
 def test_jogo_salvo_estragado_comeca_do_zero():
     for texto in (None, "", "{", '{"versao": 99}', '{"versao": 1, "memoria": 3}'):
         assert de_json(texto) == Salvo()
+
+
+def test_tema_comprado_ja_entra_em_uso_e_fica_salvo():
+    s = Salvo()
+    s.progresso.faiscas = 5
+    assert comprar(s.progresso, "papel")
+    assert s.progresso.tema == "papel"
+    assert de_json(s.para_json()).progresso.tema == "papel"

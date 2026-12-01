@@ -60,7 +60,14 @@ PERMANENTES: tuple[Item, ...] = (
         "visao",
         "Mostra os números por trás do mapa de calor: chance e valor de cada lance.",
     ),
+    Item("brasa", "Tema Brasa", 5, "tema", "Fogo e carvão."),
+    Item("oceano", "Tema Oceano", 5, "tema", "Azul profundo."),
+    Item("papel", "Tema Papel", 5, "tema", "Claro, de caderno."),
+    Item("cometa", "Cometa", 6, "efeito", "Cada peça sua chega com um rastro de luz."),
+    Item("supernova", "Supernova", 8, "efeito", "Vitórias explodem bem maior."),
 )
+
+TEMAS = ("noite", "brasa", "oceano", "papel")
 
 ITENS = {i.id: i for i in CONSUMIVEIS + PERMANENTES}
 
@@ -79,6 +86,7 @@ class Progresso:
     faiscas: int = 3
     itens: dict[str, int] = field(default_factory=lambda: {i.id: 0 for i in CONSUMIVEIS})
     permanentes: list[str] = field(default_factory=list)
+    tema: str = "noite"
     rodadas: list[Rodada] = field(default_factory=list)
 
     def tem(self, id: str) -> bool:
@@ -105,6 +113,8 @@ def comprar(p: Progresso, id: str) -> bool:
         return False
     else:
         p.permanentes.append(id)
+        if item.grupo == "tema":
+            p.tema = id  # Tema novo já entra em uso.
     p.faiscas -= item.preco
     return True
 
@@ -152,6 +162,7 @@ def de_json(texto: str | None) -> Salvo:
                 faiscas=progresso["faiscas"],
                 itens={**Progresso().itens, **progresso["itens"]},
                 permanentes=[x for x in progresso["permanentes"] if x in ITENS],
+                tema=progresso.get("tema", "noite") if progresso.get("tema") in TEMAS else "noite",
                 rodadas=[Rodada(**r) for r in progresso["rodadas"]],
             ),
         )

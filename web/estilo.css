@@ -20,6 +20,50 @@
   color-scheme: dark;
 }
 
+[data-tema="brasa"] {
+  --fundo: #120c0a;
+  --fundo-brilho: #3a1a10;
+  --superficie: #1d1411;
+  --superficie-2: #271a15;
+  --linha: #3a2a22;
+  --texto: #f7ece6;
+  --suave: #bba69b;
+  --apagado: #85716a;
+  --voce: #ffd166;
+  --ia: #ff6b4a;
+}
+
+[data-tema="oceano"] {
+  --fundo: #061218;
+  --fundo-brilho: #0c3440;
+  --superficie: #0d1f27;
+  --superficie-2: #122a34;
+  --linha: #1d3a46;
+  --texto: #e8f6fa;
+  --suave: #94b4bf;
+  --apagado: #5f818c;
+  --voce: #7cf0d0;
+  --ia: #5aa9ff;
+}
+
+[data-tema="papel"] {
+  --fundo: #f3ede2;
+  --fundo-brilho: #fff7e3;
+  --superficie: #fffaf1;
+  --superficie-2: #f6efe2;
+  --linha: #e2d7c4;
+  --texto: #1f1b16;
+  --suave: #5f574b;
+  --apagado: #8f8576;
+  --voce: #2f7d4f;
+  --ia: #6a4bd8;
+  --perigo: #c2412d;
+  --ouro: #b7791f;
+  --sombra: 0 24px 50px -28px rgb(80 60 30 / 0.35);
+  color-scheme: light;
+}
+
+
 
 *,
 *::before,
@@ -1113,6 +1157,63 @@ button {
 
 .item.seu {
   border-color: color-mix(in oklab, var(--voce) 40%, var(--linha));
+}
+
+
+/* ---------- subida de nível ---------- */
+
+.subida {
+  position: fixed;
+  inset: 0;
+  display: grid;
+  place-items: center;
+  background: rgb(0 0 0 / 0.45);
+  z-index: 40;
+  animation: aparecer 300ms var(--saida);
+  cursor: pointer;
+}
+
+.subida[hidden] {
+  display: none;
+}
+
+.subida-cartao {
+  text-align: center;
+  padding: 36px 48px;
+  border-radius: 26px;
+  background: var(--superficie);
+  border: 1px solid var(--ia);
+  box-shadow:
+    0 0 80px -10px color-mix(in oklab, var(--ia) 60%, transparent),
+    var(--sombra);
+  animation: subir 600ms var(--mola) both;
+}
+
+@keyframes subir {
+  from {
+    opacity: 0;
+    transform: translateY(16px) scale(0.94);
+  }
+}
+
+.subida-pre {
+  margin: 0;
+  font-size: 13px;
+  letter-spacing: 0.1em;
+  text-transform: uppercase;
+  color: var(--ia);
+}
+
+.subida-nome {
+  margin: 6px 0;
+  font-size: clamp(34px, 8vw, 52px);
+  font-weight: 800;
+  letter-spacing: -0.03em;
+}
+
+.subida-frase {
+  margin: 0;
+  color: var(--suave);
 }
 
 
