@@ -118,6 +118,18 @@ def salvar(s: Salvo) -> None:
         localStorage.setItem(CHAVE, s.para_json())
 
 
+def efeito(nome: str, *args) -> None:
+    """Dispara um efeito de partículas de web/efeitos.js."""
+    getattr(window.efeitos, nome)(*(to_js(a) if isinstance(a, list) else a for a in args))
+
+
+def aplicar_tema(tema: str) -> None:
+    document.documentElement.dataset.tema = tema
+    meta = document.querySelector('meta[name="theme-color"]')
+    if meta:
+        meta.setAttribute("content", cor("--fundo"))
+
+
 def reiniciar_pulso(el, classe: str) -> None:
     """Tira e põe uma classe de animação para ela tocar de novo."""
     el.classList.remove(classe)
@@ -145,6 +157,10 @@ class Jogo:
         self._ligar_oficina()
         ao(por_id("proxima"), "click", lambda ev: self.nova_rodada())
         ao(por_id("apagar"), "click", lambda ev: self.apagar())
+        subida = por_id("subida")
+        self._fechar_subida = create_proxy(lambda *a: setattr(subida, "hidden", True))
+        _proxies.append(self._fechar_subida)
+        subida.addEventListener("click", self._fechar_subida)
 
     @property
     def progresso(self):
@@ -208,6 +224,10 @@ class Jogo:
             b.querySelector(".calor").style.opacity = "0"
 
     async def mostrar_calor(self, opcoes: list[Opcao]) -> None:
+        # O calor da jogada anterior pode não ter apagado ainda, se você respondeu rápido.
+        self.limpar_calor()
+        for b in self.casas:
+            b.querySelector(".prob").innerHTML = ""
         self.turno_calor += 1
         turno = self.turno_calor
         maximo = max(o.prob for o in opcoes)
@@ -343,6 +363,10 @@ class Jogo:
         self.tab = jogar(self.tab, casa, j)
         self.limpar_marcas("dica", "prevista")
         self.desenhar_casas(casa)
+        x, y = centro(self.casas[casa])
+        efeito("explosao", x, y, [cor_de(j)], 14, 3.5)
+        if j == VOCE and self.progresso.tem("cometa"):
+            efeito("cometa", x - 140, y - 180, x, y, cor_de(j))
         r = resultado(self.tab)
         if r is not None:
             tarefa(self.terminar(r))
@@ -418,8 +442,9 @@ class Jogo:
         else:
             por_id("resultado-ganho").textContent = "Sem faíscas desta vez. Ela aprendeu com você."
         por_id("resultado").hidden = False
+        self.comemorar(res, v)
         if ganho:
-            reiniciar_pulso(por_id("faiscas"), "pulsa")
+            tarefa(self.voar_faiscas(ganho))
 
         await espera(500)
         self.titulo("O que eu aprendi")
@@ -435,11 +460,52 @@ class Jogo:
                     f"{NIVEIS[nivel_depois].frase}",
                 )
             )
-        self.atualizar_tudo(aprendizado.novos_conceitos)
+        self.atualizar_tudo(aprendizado.novos_conceitos, segurar_faiscas=ganho > 0)
         self.estado("rodada encerrada")
         self.ocupado = False
         self.atualizar_ferramentas()
         por_id("proxima").focus()
+        if nivel_depois > nivel_antes:
+            await espera(1000)
+            self.mostrar_subida(nivel_depois)
+
+    def comemorar(self, res: str, v) -> None:
+        caixa = por_id("tabuleiro")
+        supernova = self.progresso.tem("supernova")
+        if res == "vitoria" and v:
+            cores = [cor("--voce"), cor("--ouro"), "#ffffff"]
+            for i in v[1]:
+                x, y = centro(self.casas[i])
+                efeito("explosao", x, y, cores, 90 if supernova else 36, 13 if supernova else 8)
+            efeito("confete", [*cores, cor("--ia")], 260 if supernova else 120)
+        elif res == "derrota" and v:
+            if not movimento_reduzido():
+                reiniciar_pulso(caixa, "tremer")
+            for i in v[1]:
+                x, y = centro(self.casas[i])
+                efeito("explosao", x, y, [cor("--ia"), "#ffffff"], 28, 6)
+        else:
+            x, y = centro(caixa)
+            efeito("poeira", x, y, cor("--suave"))
+
+    async def voar_faiscas(self, ganho: int) -> None:
+        """As faíscas saem do tabuleiro e voam até o contador, que só então sobe."""
+        await espera(700)
+        x, y = centro(por_id("tabuleiro"))
+        ax, ay = centro(por_id("faiscas"))
+        efeito("recompensa", x, y, ax, ay, cor("--ouro"), ganho)
+        await espera(900)
+        self.atualizar_topo()
+        reiniciar_pulso(por_id("faiscas"), "pulsa")
+
+    def mostrar_subida(self, nivel: int) -> None:
+        por_id("subida-nome").textContent = NIVEIS[nivel].nome
+        por_id("subida-frase").textContent = NIVEIS[nivel].frase
+        s = por_id("subida")
+        s.hidden = False
+        x, y = centro(s)
+        efeito("explosao", x, y, [cor("--ia"), "#ffffff", cor("--ouro")], 70, 10)
+        window.setTimeout(self._fechar_subida, 3400)
 
     # ---------------- ferramentas ----------------
 
@@ -498,6 +564,8 @@ class Jogo:
             self.progresso.itens["amnesia"] -= 1
             self.precisao = precisao(self.salvo.memoria)
             self.pensar(Pensamento("aviso", "Ei... esqueci tudo o que aprendi na última partida."))
+            x, y = centro(por_id("tabuleiro"))
+            efeito("poeira", x, y, cor("--ia"))
             salvar(self.salvo)
             self.atualizar_tudo()
 
@@ -511,7 +579,15 @@ class Jogo:
         p = self.progresso
         consumivel = item.grupo == "poder"
         dono = not consumivel and p.tem(item.id)
-        if dono:
+        if dono and item.grupo == "tema":
+            if p.tema == item.id:
+                acao = (
+                    '<span class="em-uso">Em uso <button class="botao" data-tema="noite" '
+                    'type="button">Tirar</button></span>'
+                )
+            else:
+                acao = f'<button class="botao" data-tema="{item.id}" type="button">Usar</button>'
+        elif dono:
             acao = '<button class="botao" type="button" disabled>Ativo</button>'
         else:
             pode = p.faiscas >= item.preco
@@ -530,6 +606,8 @@ class Jogo:
         return [
             ("Poderes", list(CONSUMIVEIS)),
             ("Ver a mente da IA", [i for i in PERMANENTES if i.grupo == "visao"]),
+            ("Temas", [i for i in PERMANENTES if i.grupo == "tema"]),
+            ("Efeitos", [i for i in PERMANENTES if i.grupo == "efeito"]),
         ]
 
     def desenhar_oficina(self) -> None:
@@ -540,7 +618,9 @@ class Jogo:
         )
 
     def ao_comprar(self, id: str, botao) -> None:
-        """Gancho para reagir a uma compra (efeitos, temas)."""
+        aplicar_tema(self.progresso.tema)
+        x, y = centro(botao)
+        efeito("explosao", x, y, [cor("--ouro"), "#ffffff"], 24, 5)
 
     def _ligar_oficina(self) -> None:
         oficina = por_id("oficina")
@@ -549,7 +629,15 @@ class Jogo:
             alvo = ev.target.closest("button")
             if not alvo:
                 return
-            id = alvo.dataset.comprar
+            # Atributo ausente no dataset vira AttributeError no Pyodide; getAttribute dá None.
+            tema = alvo.getAttribute("data-tema")
+            if tema:
+                self.progresso.tema = tema
+                aplicar_tema(self.progresso.tema)
+                salvar(self.salvo)
+                self.desenhar_oficina()
+                return
+            id = alvo.getAttribute("data-comprar")
             if id and comprar(self.progresso, id):
                 self.ao_comprar(id, alvo)
                 salvar(self.salvo)
@@ -572,7 +660,7 @@ class Jogo:
 
     # ---------------- topo e abas ----------------
 
-    def atualizar_topo(self) -> None:
+    def atualizar_topo(self, faiscas: bool = True) -> None:
         n = nivel_de(self.precisao)
         por_id("nivel-nome").textContent = NIVEIS[n].nome
         por_id("nivel-num").textContent = porcento(self.precisao)
@@ -581,7 +669,8 @@ class Jogo:
             "aria-label",
             f"IA no nível {NIVEIS[n].nome}, precisão {porcento(self.precisao)}. Ver evolução.",
         )
-        por_id("faiscas-num").textContent = str(self.progresso.faiscas)
+        if faiscas:
+            por_id("faiscas-num").textContent = str(self.progresso.faiscas)
 
     def desenhar_conceitos(self, novos: list[str] | None = None) -> None:
         novos = novos or []
@@ -660,8 +749,9 @@ class Jogo:
             "lance numa posição, ela passa a contar com ele.</p>"
         )
 
-    def atualizar_tudo(self, novos: list[str] | None = None) -> None:
-        self.atualizar_topo()
+    def atualizar_tudo(self, novos: list[str] | None = None, segurar_faiscas: bool = False) -> None:
+        """Redesenha tudo. Com `segurar_faiscas`, o contador espera as faíscas chegarem."""
+        self.atualizar_topo(faiscas=not segurar_faiscas)
         self.desenhar_conceitos(novos)
         self.desenhar_evolucao()
         self.desenhar_voce()
@@ -713,6 +803,7 @@ class Jogo:
             localStorage.removeItem(CHAVE)
         self.salvo = Salvo()
         self.precisao = precisao(self.salvo.memoria)
+        aplicar_tema("noite")
         self.lista.replaceChildren()
         self.boas_vindas()
         self.nova_rodada()
@@ -740,5 +831,6 @@ class Jogo:
 
 def iniciar() -> None:
     jogo = Jogo()
+    aplicar_tema(jogo.progresso.tema)
     jogo.boas_vindas()
     jogo.nova_rodada()

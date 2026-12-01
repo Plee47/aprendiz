@@ -12,6 +12,8 @@ Em construção. Já existe:
 - **A página do jogo**, com a interface também em Python, rodando no navegador com Pyodide.
 - **Progresso:** níveis da IA, faíscas por vitória, a Oficina (dica, desfazer, amnésia, espelho e
   lente) e a curva de evolução. Tudo salvo no navegador.
+- **Efeitos e temas:** partículas nas jogadas e vitórias, confete, faíscas que voam até o
+  contador, quatro temas e a subida de nível animada.
 
 ```bash
 python -m venv .venv

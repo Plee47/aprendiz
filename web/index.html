@@ -13,6 +13,7 @@
     <link rel="stylesheet" href="estilo.css" />
   </head>
   <body>
+    <canvas id="efeitos" aria-hidden="true"></canvas>
     <div class="carregando" id="carregando" role="status">
       <svg viewBox="0 0 32 32" aria-hidden="true">
         <path d="M7 7 L15 15 M15 7 L7 15" />
@@ -150,7 +151,16 @@
       <div id="oficina-itens"></div>
     </dialog>
 
+    <div class="subida" id="subida" hidden>
+      <div class="subida-cartao">
+        <p class="subida-pre">A IA subiu de nível</p>
+        <p class="subida-nome" id="subida-nome"></p>
+        <p class="subida-frase" id="subida-frase"></p>
+      </div>
+    </div>
+
     <script src="https://cdn.jsdelivr.net/pyodide/v0.27.2/full/pyodide.js"></script>
+    <script src="efeitos.js"></script>
     <script src="iniciar.js"></script>
   </body>
 </html>
