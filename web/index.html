@@ -32,12 +32,17 @@
           <span>Aprendiz</span>
         </div>
         <div class="status">
-          <div class="nivel" id="nivel">
+          <button class="nivel" id="nivel" type="button" aria-label="Nível da IA">
             <span class="nivel-rotulo">IA</span>
-            <span class="nivel-nome" id="nivel-nome">precisão</span>
+            <span class="nivel-nome" id="nivel-nome">Recém-nascida</span>
             <span class="medidor" aria-hidden="true"><i id="nivel-barra"></i></span>
             <span class="nivel-num" id="nivel-num">0%</span>
+          </button>
+          <div class="faiscas" id="faiscas" aria-label="Faíscas">
+            <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 2 L14.2 9.8 L22 12 L14.2 14.2 L12 22 L9.8 14.2 L2 12 L9.8 9.8 Z" /></svg>
+            <b id="faiscas-num">0</b>
           </div>
+          <button class="botao botao-oficina" id="abrir-oficina" type="button">Oficina</button>
         </div>
       </header>
 
@@ -52,8 +57,20 @@
             <svg class="linha-vitoria" id="linha-vitoria" aria-hidden="true"></svg>
             <div class="resultado" id="resultado" hidden>
               <p class="resultado-titulo" id="resultado-titulo"></p>
+              <p class="resultado-ganho" id="resultado-ganho"></p>
               <button class="botao botao-primario" id="proxima" type="button">Próxima rodada</button>
             </div>
+          </div>
+          <div class="ferramentas" id="ferramentas">
+            <button class="ferramenta" id="usar-dica" type="button">
+              <span>Dica</span><b id="n-dica">0</b>
+            </button>
+            <button class="ferramenta" id="usar-desfazer" type="button">
+              <span>Desfazer</span><b id="n-desfazer">0</b>
+            </button>
+            <button class="ferramenta" id="usar-amnesia" type="button">
+              <span>Amnésia</span><b id="n-amnesia">0</b>
+            </button>
           </div>
         </section>
 
@@ -69,10 +86,12 @@
       <section class="abas">
         <div class="abas-lista" role="tablist">
           <button role="tab" type="button" aria-selected="true" data-aba="conceitos">Conceitos</button>
+          <button role="tab" type="button" aria-selected="false" data-aba="evolucao">Evolução</button>
           <button role="tab" type="button" aria-selected="false" data-aba="voce">Sobre você</button>
           <button role="tab" type="button" aria-selected="false" data-aba="como">Como funciona</button>
         </div>
         <div class="aba" role="tabpanel" id="aba-conceitos"></div>
+        <div class="aba" role="tabpanel" id="aba-evolucao" hidden></div>
         <div class="aba" role="tabpanel" id="aba-voce" hidden></div>
         <div class="aba texto" role="tabpanel" id="aba-como" hidden>
           <p>
@@ -104,16 +123,32 @@
           <p>
             Um jogador perfeito, calculado por minimax, avalia todas as posições do jogo em que
             existe lance errado. A precisão é a chance de a IA jogar um lance perfeito nessas
-            posições, do jeito que ela joga de verdade. A IA nunca usa o minimax para jogar.
+            posições, do jeito que ela joga de verdade. É essa medida que define o nível dela. O
+            minimax também dá a dica, mas a IA nunca usa ele para jogar.
+          </p>
+          <p class="apagar-linha">
+            <button class="botao botao-perigo" id="apagar" type="button">Apagar tudo e recomeçar</button>
+            <span>A IA esquece tudo, e suas faíscas e upgrades voltam ao início.</span>
           </p>
         </div>
       </section>
 
       <footer class="rodape">
-        Feito em Python, rodando no seu navegador com Pyodide.
+        Feito em Python, rodando no seu navegador com Pyodide. O que a IA aprende fica salvo só
+        no seu navegador.
         <a href="https://github.com/Plee47/aprendiz">Código no GitHub</a>
       </footer>
     </div>
+
+    <dialog class="oficina" id="oficina" aria-labelledby="oficina-titulo">
+      <div class="oficina-topo">
+        <h2 id="oficina-titulo">Oficina</h2>
+        <div class="faiscas"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 2 L14.2 9.8 L22 12 L14.2 14.2 L12 22 L9.8 14.2 L2 12 L9.8 9.8 Z" /></svg><b id="oficina-faiscas">0</b></div>
+        <button class="fechar" id="fechar-oficina" type="button" aria-label="Fechar">×</button>
+      </div>
+      <p class="oficina-sub">Vencer dá faíscas. Quanto mais forte a IA, mais cada vitória vale.</p>
+      <div id="oficina-itens"></div>
+    </dialog>
 
     <script src="https://cdn.jsdelivr.net/pyodide/v0.27.2/full/pyodide.js"></script>
     <script src="iniciar.js"></script>

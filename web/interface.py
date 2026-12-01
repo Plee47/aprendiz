@@ -1,13 +1,16 @@
 """A interface do jogo, em Python, rodando no navegador com Pyodide.
 
-Este módulo só cuida da página: desenha o tabuleiro, mostra o que a IA pensa e chama o pacote
-`aprendiz`, que é quem joga e aprende.
+Este módulo só cuida da página: desenha o tabuleiro, mostra o que a IA pensa, guarda o progresso
+e chama o pacote `aprendiz`, que é quem joga e aprende.
 """
 
 import asyncio
+import contextlib
+import copy
 
-from js import document, window
-from pyodide.ffi import create_proxy
+from grafico import desenhar_evolucao
+from js import Object, document, localStorage, window
+from pyodide.ffi import create_proxy, to_js
 
 from aprendiz.ia.cerebro import (
     Lance,
@@ -27,7 +30,8 @@ from aprendiz.ia.explicacao import (
     numero,
     porcento,
 )
-from aprendiz.ia.perfil import Perfil, habitos, posicoes_observadas, prever, registrar
+from aprendiz.ia.perfil import habitos, posicoes_observadas, prever, registrar
+from aprendiz.jogo.perfeito import lances_perfeitos
 from aprendiz.jogo.tabuleiro import (
     VAZIO,
     Jogador,
@@ -37,9 +41,22 @@ from aprendiz.jogo.tabuleiro import (
     resultado,
     vencedor,
 )
+from aprendiz.progresso import (
+    CONSUMIVEIS,
+    NIVEIS,
+    PERMANENTES,
+    Item,
+    Rodada,
+    Salvo,
+    comprar,
+    de_json,
+    nivel_de,
+    recompensa,
+)
 
 VOCE: Jogador = 1
 IA: Jogador = 2
+CHAVE = "aprendiz:v1"
 
 X_SVG = '<path d="M24 24 L76 76"/><path d="M76 24 L24 76"/>'
 O_SVG = '<circle cx="50" cy="50" r="29"/>'
@@ -56,6 +73,11 @@ def ao(el, evento: str, fn) -> None:
     p = create_proxy(fn)
     _proxies.append(p)
     el.addEventListener(evento, p)
+
+
+def objeto(**campos):
+    """Um objeto JavaScript, para as funções do navegador que recebem opções."""
+    return to_js(campos, dict_converter=Object.fromEntries)
 
 
 def movimento_reduzido() -> bool:
@@ -83,23 +105,50 @@ def centro(el) -> tuple[float, float]:
     return r.left + r.width / 2, r.top + r.height / 2
 
 
+def carregar() -> Salvo:
+    try:
+        return de_json(localStorage.getItem(CHAVE))
+    except Exception:
+        return Salvo()
+
+
+def salvar(s: Salvo) -> None:
+    # Sem armazenamento (aba anônima, cota cheia), o jogo segue e só não lembra depois.
+    with contextlib.suppress(Exception):
+        localStorage.setItem(CHAVE, s.para_json())
+
+
+def reiniciar_pulso(el, classe: str) -> None:
+    """Tira e põe uma classe de animação para ela tocar de novo."""
+    el.classList.remove(classe)
+    _ = el.offsetWidth
+    el.classList.add(classe)
+
+
 class Jogo:
     def __init__(self) -> None:
-        self.memoria = Memoria()
-        self.perfil = Perfil()
-        self.rodadas: list[str] = []
-        self.precisao = precisao(self.memoria)
+        self.salvo = carregar()
+        self.precisao_inicial = precisao(Memoria())
+        self.precisao = precisao(self.salvo.memoria)
         self.tab = VAZIO
         self.vez: Jogador = VOCE
         self.lances: list[Lance] = []
         self.fim: int | None = None
         self.ocupado = False
+        self.pilha: list[tuple] = []
         self.turno_calor = 0
         self.casas = []
         self.lista = por_id("pensamentos")
         self._montar_tabuleiro()
         self._ligar_abas()
+        self._ligar_ferramentas()
+        self._ligar_oficina()
         ao(por_id("proxima"), "click", lambda ev: self.nova_rodada())
+        ao(por_id("apagar"), "click", lambda ev: self.apagar())
+
+    @property
+    def progresso(self):
+        return self.salvo.progresso
 
     # ---------------- tabuleiro ----------------
 
@@ -162,12 +211,26 @@ class Jogo:
         self.turno_calor += 1
         turno = self.turno_calor
         maximo = max(o.prob for o in opcoes)
+        lente = self.progresso.tem("lente")
         for o in sorted(opcoes, key=lambda o: o.casa):
             if turno != self.turno_calor:
                 return
-            calor = self.casas[o.casa].querySelector(".calor")
-            calor.style.opacity = str(0.08 + 0.72 * o.prob / maximo)
+            b = self.casas[o.casa]
+            b.querySelector(".calor").style.opacity = str(0.08 + 0.72 * o.prob / maximo)
+            b.querySelector(".prob").innerHTML = (
+                f"{porcento(o.prob)}<small>valor {numero(o.nota)}</small>" if lente else ""
+            )
+            b.classList.toggle("com-calor", lente)
             await espera(45)
+
+    def mostrar_previsao(self) -> None:
+        """Com o Espelho, mostra onde a IA acha que você vai jogar."""
+        self.limpar_marcas("prevista")
+        if not self.progresso.tem("espelho") or self.vez != VOCE or self.fim is not None:
+            return
+        p = prever(self.salvo.perfil, self.tab, VOCE)
+        if p:
+            self.casas[p.casa].classList.add("prevista")
 
     def desenhar_linha_vitoria(self, linha: tuple[int, int, int], j: Jogador) -> None:
         svg = por_id("linha-vitoria")
@@ -228,17 +291,18 @@ class Jogo:
     # ---------------- partida ----------------
 
     def nova_rodada(self) -> None:
-        n = len(self.rodadas)
+        n = len(self.progresso.rodadas)
         self.tab = VAZIO
         self.lances = []
         self.fim = None
         self.ocupado = False
+        self.pilha = []
         self.vez = VOCE if n % 2 == 0 else IA
         self.turno_calor += 1
         por_id("linha-vitoria").innerHTML = ""
         por_id("resultado").hidden = True
         self.limpar_calor()
-        self.limpar_marcas("vencedora")
+        self.limpar_marcas("vencedora", "dica", "prevista")
         for b in self.casas:
             b.style.color = ""
         por_id("rodada").textContent = f"Rodada {n + 1}"
@@ -253,12 +317,15 @@ class Jogo:
             tarefa(self.turno_ia())
         else:
             self.estado("esperando você")
+            self.mostrar_previsao()
 
     def jogada_voce(self, casa: int) -> None:
         if self.fim is not None or self.vez != VOCE or self.ocupado or self.tab[casa]:
             return
-        esperado = prever(self.perfil, self.tab, VOCE)
-        registrar(self.perfil, self.tab, VOCE, casa)
+        perfil = self.salvo.perfil
+        esperado = prever(perfil, self.tab, VOCE)
+        self.pilha.append((self.tab, list(self.lances), copy.deepcopy(perfil)))
+        registrar(perfil, self.tab, VOCE, casa)
         if esperado and esperado.confianca >= 0.6:
             if esperado.casa == casa:
                 vezes = "uma vez" if esperado.vezes == 1 else f"{esperado.vezes} vezes"
@@ -274,6 +341,7 @@ class Jogo:
     def colocar(self, casa: int, j: Jogador) -> None:
         self.lances.append(Lance(self.tab, j, casa))
         self.tab = jogar(self.tab, casa, j)
+        self.limpar_marcas("dica", "prevista")
         self.desenhar_casas(casa)
         r = resultado(self.tab)
         if r is not None:
@@ -282,22 +350,25 @@ class Jogo:
         self.vez = outro(j)
         self.habilitar_casas()
         self.atualizar_vez()
+        self.atualizar_ferramentas()
         if self.vez == IA:
             tarefa(self.turno_ia())
         else:
             self.estado("esperando você")
+            self.mostrar_previsao()
 
     async def turno_ia(self) -> None:
         self.ocupado = True
         self.habilitar_casas()
         self.estado("pensando…", True)
+        self.atualizar_ferramentas()
         await espera(300)
-        d = escolher(self.memoria, self.tab, IA, self.perfil)
+        d = escolher(self.salvo.memoria, self.tab, IA, self.salvo.perfil)
         await self.mostrar_calor(d.opcoes)
         await espera(650)
         self.casas[d.casa].classList.add("escolhida")
         await espera(220)
-        for p in explicar_lance(d, self.memoria):
+        for p in explicar_lance(d, self.salvo.memoria):
             self.pensar(p)
         self.ocupado = False
         turno = self.turno_calor
@@ -318,10 +389,16 @@ class Jogo:
         await espera(50)
 
         antes = self.precisao
-        aprendizado = aprender(self.memoria, self.lances, r)
-        self.precisao = precisao(self.memoria)
+        nivel_antes = nivel_de(antes)
+        self.salvo.guardar_memoria()
+        aprendizado = aprender(self.salvo.memoria, self.lances, r)
+        self.precisao = precisao(self.salvo.memoria)
+        nivel_depois = nivel_de(self.precisao)
         res = "vitoria" if r == VOCE else "empate" if r == 0 else "derrota"
-        self.rodadas.append(res)
+        ganho = recompensa(res, nivel_antes)
+        self.progresso.faiscas += ganho
+        self.progresso.rodadas.append(Rodada(res, self.precisao, nivel_depois))
+        salvar(self.salvo)
 
         titulo = por_id("resultado-titulo")
         textos = {
@@ -330,27 +407,185 @@ class Jogo:
             "empate": ("Empate", ""),
         }
         titulo.textContent, titulo.dataset.de = textos[res]
+        if ganho:
+            nome = "faísca" if ganho == 1 else "faíscas"
+            contra = (
+                f" · vitória contra uma IA {NIVEIS[nivel_antes].nome}"
+                if res == "vitoria" and nivel_antes > 0
+                else ""
+            )
+            por_id("resultado-ganho").innerHTML = f"<b>+{ganho}</b> {nome}{contra}"
+        else:
+            por_id("resultado-ganho").textContent = "Sem faíscas desta vez. Ela aprendeu com você."
         por_id("resultado").hidden = False
+        if ganho:
+            reiniciar_pulso(por_id("faiscas"), "pulsa")
 
         await espera(500)
         self.titulo("O que eu aprendi")
-        for lic in explicar_aprendizado(aprendizado, self.memoria, IA, r, antes, self.precisao):
+        licoes = explicar_aprendizado(aprendizado, self.salvo.memoria, IA, r, antes, self.precisao)
+        for lic in licoes:
             self.pensar(lic)
             await espera(140)
+        if nivel_depois > nivel_antes:
+            self.pensar(
+                Pensamento(
+                    "conceito",
+                    f"Subi de nível: agora sou {NIVEIS[nivel_depois].nome}. "
+                    f"{NIVEIS[nivel_depois].frase}",
+                )
+            )
         self.atualizar_tudo(aprendizado.novos_conceitos)
         self.estado("rodada encerrada")
         self.ocupado = False
+        self.atualizar_ferramentas()
         por_id("proxima").focus()
+
+    # ---------------- ferramentas ----------------
+
+    def pode_usar(self, id: str) -> bool:
+        if self.progresso.itens[id] <= 0 or self.ocupado:
+            return False
+        if id == "amnesia":
+            return self.salvo.memoria_anterior is not None
+        if self.fim is not None or self.vez != VOCE:
+            return False
+        return id == "dica" or bool(self.pilha)
+
+    def atualizar_ferramentas(self) -> None:
+        for item in CONSUMIVEIS:
+            b = por_id(f"usar-{item.id}")
+            n = self.progresso.itens[item.id]
+            por_id(f"n-{item.id}").textContent = str(n)
+            b.disabled = not self.pode_usar(item.id)
+            b.title = item.descricao if n else "Compre na Oficina"
+
+    def _ligar_ferramentas(self) -> None:
+        def dica(ev) -> None:
+            if not self.pode_usar("dica"):
+                return
+            self.progresso.itens["dica"] -= 1
+            for c in lances_perfeitos(self.tab, VOCE):
+                self.casas[c].classList.add("dica")
+            self.pensar(
+                Pensamento(
+                    "duvida",
+                    "Você pediu uma dica. Eu não vejo dicas, só aprendo com o que acontece.",
+                )
+            )
+            salvar(self.salvo)
+            self.atualizar_ferramentas()
+
+        def desfazer(ev) -> None:
+            if not self.pode_usar("desfazer"):
+                return
+            self.tab, self.lances, self.salvo.perfil = self.pilha.pop()
+            self.progresso.itens["desfazer"] -= 1
+            self.turno_calor += 1
+            self.limpar_calor()
+            self.limpar_marcas("dica")
+            self.desenhar_casas()
+            self.pensar(Pensamento("duvida", "Você voltou um lance. Vou fingir que não vi."))
+            self.mostrar_previsao()
+            salvar(self.salvo)
+            self.atualizar_ferramentas()
+
+        def amnesia(ev) -> None:
+            if not self.pode_usar("amnesia"):
+                return
+            self.salvo.memoria = self.salvo.memoria_anterior
+            self.salvo.memoria_anterior = None
+            self.progresso.itens["amnesia"] -= 1
+            self.precisao = precisao(self.salvo.memoria)
+            self.pensar(Pensamento("aviso", "Ei... esqueci tudo o que aprendi na última partida."))
+            salvar(self.salvo)
+            self.atualizar_tudo()
+
+        ao(por_id("usar-dica"), "click", dica)
+        ao(por_id("usar-desfazer"), "click", desfazer)
+        ao(por_id("usar-amnesia"), "click", amnesia)
+
+    # ---------------- oficina ----------------
+
+    def _botao_item(self, item: Item) -> str:
+        p = self.progresso
+        consumivel = item.grupo == "poder"
+        dono = not consumivel and p.tem(item.id)
+        if dono:
+            acao = '<button class="botao" type="button" disabled>Ativo</button>'
+        else:
+            pode = p.faiscas >= item.preco
+            acao = (
+                f'<button class="botao{" botao-primario" if pode else ""}" '
+                f'data-comprar="{item.id}" type="button"{"" if pode else " disabled"}>'
+                f'Comprar · <span class="preco">✦ {item.preco}</span></button>'
+            )
+        extra = f" <small>(você tem {p.itens[item.id]})</small>" if consumivel else ""
+        return (
+            f'<div class="item{" seu" if dono else ""}"><b>{item.nome}{extra}</b>'
+            f"<p>{item.descricao}</p>{acao}</div>"
+        )
+
+    def grupos_da_oficina(self) -> list[tuple[str, list[Item]]]:
+        return [
+            ("Poderes", list(CONSUMIVEIS)),
+            ("Ver a mente da IA", [i for i in PERMANENTES if i.grupo == "visao"]),
+        ]
+
+    def desenhar_oficina(self) -> None:
+        por_id("oficina-faiscas").textContent = str(self.progresso.faiscas)
+        por_id("oficina-itens").innerHTML = "".join(
+            f'<h3>{nome}</h3><div class="itens">{"".join(map(self._botao_item, itens))}</div>'
+            for nome, itens in self.grupos_da_oficina()
+        )
+
+    def ao_comprar(self, id: str, botao) -> None:
+        """Gancho para reagir a uma compra (efeitos, temas)."""
+
+    def _ligar_oficina(self) -> None:
+        oficina = por_id("oficina")
+
+        def clique(ev) -> None:
+            alvo = ev.target.closest("button")
+            if not alvo:
+                return
+            id = alvo.dataset.comprar
+            if id and comprar(self.progresso, id):
+                self.ao_comprar(id, alvo)
+                salvar(self.salvo)
+                self.atualizar_tudo()
+                self.mostrar_previsao()
+                self.desenhar_oficina()
+
+        def abrir(ev) -> None:
+            self.desenhar_oficina()
+            oficina.showModal()
+
+        def fora(ev) -> None:
+            if ev.target == oficina:
+                oficina.close()
+
+        ao(por_id("oficina-itens"), "click", clique)
+        ao(por_id("abrir-oficina"), "click", abrir)
+        ao(por_id("fechar-oficina"), "click", lambda ev: oficina.close())
+        ao(oficina, "click", fora)
 
     # ---------------- topo e abas ----------------
 
     def atualizar_topo(self) -> None:
+        n = nivel_de(self.precisao)
+        por_id("nivel-nome").textContent = NIVEIS[n].nome
         por_id("nivel-num").textContent = porcento(self.precisao)
         por_id("nivel-barra").style.width = porcento(self.precisao)
+        por_id("nivel").setAttribute(
+            "aria-label",
+            f"IA no nível {NIVEIS[n].nome}, precisão {porcento(self.precisao)}. Ver evolução.",
+        )
+        por_id("faiscas-num").textContent = str(self.progresso.faiscas)
 
     def desenhar_conceitos(self, novos: list[str] | None = None) -> None:
         novos = novos or []
-        m = self.memoria
+        m = self.salvo.memoria
         curiosidade = porcento(temperatura(m.partidas) / 0.5)
         cartoes = []
         for c in CONCEITOS:
@@ -386,9 +621,32 @@ class Jogo:
             f'</div><div class="conceitos">{"".join(cartoes)}</div>'
         )
 
+    def desenhar_evolucao(self) -> None:
+        caixa = por_id("aba-evolucao")
+        if caixa.hidden:
+            return
+        r = self.progresso.rodadas
+
+        def conta(x: str) -> int:
+            return sum(1 for y in r if y.resultado == x)
+
+        numeros = (
+            (len(r), "rodadas"),
+            (conta("vitoria"), "vitórias suas"),
+            (conta("empate"), "empates"),
+            (conta("derrota"), "vitórias dela"),
+            (porcento(self.precisao), "precisão da IA"),
+        )
+        caixa.innerHTML = (
+            '<div class="numeros">'
+            + "".join(f"<div><b>{n}</b><span>{t}</span></div>" for n, t in numeros)
+            + '</div><div class="grafico"></div>'
+        )
+        desenhar_evolucao(caixa.querySelector(".grafico"), r, self.precisao_inicial)
+
     def desenhar_voce(self) -> None:
-        h = habitos(self.perfil)
-        obs = posicoes_observadas(self.perfil)
+        h = habitos(self.salvo.perfil)
+        obs = posicoes_observadas(self.salvo.perfil)
         if h:
             topo = '<ul class="habitos">' + "".join(f"<li>{x.texto}</li>" for x in h) + "</ul>"
         else:
@@ -405,7 +663,11 @@ class Jogo:
     def atualizar_tudo(self, novos: list[str] | None = None) -> None:
         self.atualizar_topo()
         self.desenhar_conceitos(novos)
+        self.desenhar_evolucao()
         self.desenhar_voce()
+        self.atualizar_ferramentas()
+        if por_id("oficina").open:
+            self.desenhar_oficina()
 
     def _ligar_abas(self) -> None:
         botoes = list(document.querySelectorAll("[data-aba]"))
@@ -415,16 +677,63 @@ class Jogo:
                 ativa = b.dataset.aba == nome
                 b.setAttribute("aria-selected", "true" if ativa else "false")
                 por_id(f"aba-{b.dataset.aba}").hidden = not ativa
+            if nome == "evolucao":
+                self.desenhar_evolucao()
 
         for b in botoes:
             ao(b, "click", lambda ev, nome=b.dataset.aba: abrir(nome))
 
+        def ver_evolucao(ev) -> None:
+            abrir("evolucao")
+            por_id("aba-evolucao").scrollIntoView(
+                objeto(behavior="auto" if movimento_reduzido() else "smooth", block="center")
+            )
+
+        ao(por_id("nivel"), "click", ver_evolucao)
+
+        espera_redesenho = {"id": None}
+
+        def redimensionar(ev) -> None:
+            if espera_redesenho["id"] is not None:
+                window.clearTimeout(espera_redesenho["id"])
+            espera_redesenho["id"] = window.setTimeout(redesenhar, 150)
+
+        redesenhar = create_proxy(lambda: self.desenhar_evolucao())
+        _proxies.append(redesenhar)
+        ao(window, "resize", redimensionar)
+
+    # ---------------- recomeçar ----------------
+
+    def apagar(self) -> None:
+        if not window.confirm(
+            "Apagar tudo? A IA esquece o que aprendeu e suas faíscas e upgrades voltam ao início."
+        ):
+            return
+        with contextlib.suppress(Exception):
+            localStorage.removeItem(CHAVE)
+        self.salvo = Salvo()
+        self.precisao = precisao(self.salvo.memoria)
+        self.lista.replaceChildren()
+        self.boas_vindas()
+        self.nova_rodada()
+
     def boas_vindas(self) -> None:
+        n = len(self.progresso.rodadas)
+        if n:
+            conceitos = len(self.salvo.memoria.descobertas)
+            self.pensar(
+                Pensamento(
+                    "lembranca",
+                    f"Voltei. Lembro das nossas {n} rodadas e de {conceitos} conceitos que "
+                    "aprendi.",
+                )
+            )
+            return
         self.pensar(
             Pensamento(
                 "curiosa",
-                "Oi. Eu ainda não sei jogar, nem sei que três em linha vence. "
-                "Vou aprender jogando contra você.",
+                "Oi. Eu ainda não sei jogar, nem sei que três em linha vence. Vou aprender "
+                "jogando contra você. Cada vitória sua vale faíscas para a Oficina.",
             )
         )
 
