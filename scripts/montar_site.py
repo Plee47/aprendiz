@@ -25,7 +25,7 @@ def montar(saida: Path = SAIDA) -> list[str]:
         destino.parent.mkdir(parents=True, exist_ok=True)
         shutil.copyfile(arquivo, destino)
         arquivos.append(relativo)
-    arquivos.append("interface.py")
+    arquivos += sorted(p.name for p in (RAIZ / "web").glob("*.py"))
     (saida / "arquivos.json").write_text(json.dumps(arquivos, indent=1), encoding="utf-8")
     return arquivos
 
