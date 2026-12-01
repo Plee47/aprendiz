@@ -2,11 +2,16 @@
 
 Jogo da velha contra uma IA que começa sem saber nada e aprende jogando contra você.
 
-Em construção. Por enquanto: as regras do jogo, as simetrias do tabuleiro e um jogador perfeito
-(minimax), que vai servir para medir quanto a IA aprendeu.
+Em construção. Já existe:
+
+- **Regras, simetrias e um jogador perfeito** (minimax), que mede quanto a IA aprendeu.
+- **O cérebro da IA:** aprendizado por reforço (Monte Carlo) com dez conceitos de peso aprendido
+  (fechar, bloquear, armar garfo, tomar o centro...) e lembranças por posição.
+- **Precisão:** nas posições em que dá para errar, a chance de ela jogar um lance perfeito.
 
 ```bash
 python -m venv .venv
 .venv/bin/pip install -e ".[dev]"   # no Windows: .venv\Scripts\pip
 pytest
+python scripts/calibrar.py          # curva de aprendizado contra um jogador simulado
 ```
